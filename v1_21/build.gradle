@@ -1,0 +1,33 @@
+// Minecraft 1.21.11, the last obfuscated version. Written with Mojang's names and remapped to Fabric's intermediary.
+plugins {
+	id 'fabric-loom' version "${loom_version}"
+}
+
+apply from: '../gradle/shared.gradle'
+
+// Starts the real game and clicks through the menu: ../gradlew -p v1_21 runClientGameTest
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'tabstyle-test'
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+loom {
+	mixin {
+		defaultRefmapName = 'tabstyle-v1_21-refmap.json'
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+}

@@ -1,0 +1,170 @@
+import net.fabricmc.tinyremapper.OutputConsumerPath
+import net.fabricmc.tinyremapper.TinyRemapper
+import net.fabricmc.tinyremapper.TinyUtils
+import net.fabricmc.tinyremapper.extension.mixin.MixinExtension
+
+import java.util.zip.ZipFile
+
+buildscript {
+	repositories {
+		maven { url = 'https://maven.fabricmc.net/' }
+		mavenCentral()
+	}
+	dependencies {
+		classpath 'net.fabricmc:tiny-remapper:0.13.0'
+	}
+}
+
+plugins {
+	id 'base'
+}
+
+version = file('version.txt').text.trim()
+
+// Each part has its own Loom and Minecraft version, so each is its own build.
+def parts = ['v1_8', 'v1_21', 'v26']
+
+parts.each { part ->
+	tasks.register("build_${part}", GradleBuild) {
+		group = 'build'
+		description = "Builds the part for ${part}."
+		dir = file(part)
+		tasks = ['build']
+	}
+}
+
+def partJar = { String part -> file("${part}/build/libs/tabstyle-${part}-${version}.jar") }
+
+/*
+ * OneClient runs 1.8.9 on Ornithe instead of Legacy Fabric. Both start from the same game, but give its classes other
+ * names. So the 1.8.9 part is copied once more, with every Legacy Fabric name swapped for the Ornithe one and moved to
+ * the package dev.tabstyle.v1_8o. Both name lists map from the game's original names, which joins them.
+ */
+def ornitheJar = layout.buildDirectory.file("ornithe/tabstyle-v1_8o-${version}.jar")
+
+// The 1.8.9 game with Legacy Fabric names, as Loom left it after building the 1.8.9 part.
+def legacyGame = {
+	def dir = new File(gradle.gradleUserHomeDir,
+			'caches/fabric-loom/minecraftMaven/net/minecraft/minecraft-merged-legacy-intermediary-1-v2-intermediary')
+	def jar = fileTree(dir) { include '**/*.jar' }.files.find()
+	if (jar == null) {
+		throw new GradleException("No 1.8.9 game jar with Legacy Fabric names in ${dir}. Build the v1_8 part first.")
+	}
+	jar
+}
+
+tasks.register('ornitheCopy') {
+	group = 'build'
+	description = 'Makes the Ornithe copy of the 1.8.9 part.'
+	dependsOn 'build_v1_8'
+	def input = partJar('v1_8')
+	def legacyFile = file('v1_8/ornithe/legacy-intermediary-1.8.9.tiny')
+	def calamusFile = file('v1_8/ornithe/calamus-gen2-1.8.9.tiny')
+	inputs.files(input, legacyFile, calamusFile)
+	outputs.file(ornitheJar)
+	doLast {
+		// Legacy Fabric: tiny v2, official -> intermediary.
+		def legacyClasses = [:], legacyMembers = [:]
+		String owner = null
+		legacyFile.eachLine { line ->
+			def p = line.split('\t', -1)
+			if (p[0] == 'c') {
+				owner = p[1]
+				legacyClasses[p[1]] = p[2]
+			} else if (p.length >= 5 && p[0] == '' && (p[1] == 'f' || p[1] == 'm')) {
+				legacyMembers[[p[1], owner, p[3], p[2]]] = p[4]
+			}
+		}
+		// Ornithe: tiny v1, official -> intermediary.
+		def calamusClasses = [:], calamusMembers = [:]
+		calamusFile.eachLine { line ->
+			def p = line.split('\t', -1)
+			if (p[0] == 'CLASS') {
+				calamusClasses[p[1]] = p[2]
+			} else if (p[0] == 'FIELD' || p[0] == 'METHOD') {
+				calamusMembers[[p[0] == 'FIELD' ? 'f' : 'm', p[1], p[3], p[2]]] = p[4]
+			}
+		}
+		def toLegacy = { String desc -> desc.replaceAll(/L([^;]+);/) { all, name -> "L${legacyClasses.getOrDefault(name, name)};" } }
+		def byOwner = legacyMembers.groupBy { it.key[1] }
+		def mappings = new File(temporaryDir, 'legacy-to-ornithe.tiny')
+		mappings.withWriter('UTF-8') { out ->
+			out << 'tiny\t2\t0\tlegacy\tornithe\n'
+			legacyClasses.each { official, legacyName ->
+				def ornitheName = calamusClasses[official]
+				if (ornitheName == null) {
+					throw new GradleException("Ornithe has no name for class ${official} (${legacyName})")
+				}
+				out << "c\t${legacyName}\t${ornitheName}\n"
+				byOwner[official]?.each { key, legacyMember ->
+					def ornitheMember = calamusMembers[key]
+					if (ornitheMember != null) {
+						out << "\t${key[0]}\t${toLegacy(key[3])}\t${legacyMember}\t${ornitheMember}\n"
+					}
+				}
+			}
+			new ZipFile(input).withCloseable { zip ->
+				zip.entries().each { entry ->
+					if (entry.name.startsWith('dev/tabstyle/v1_8/') && entry.name.endsWith('.class')) {
+						def name = entry.name - '.class'
+						out << "c\t${name}\t${name.replaceFirst('dev/tabstyle/v1_8/', 'dev/tabstyle/v1_8o/')}\n"
+					}
+				}
+			}
+		}
+		def only = new File(temporaryDir, 'v1_8-only.jar')
+		// Ant only rebuilds a zip when its sources look newer, and the entries of Loom's jar all carry the same old
+		// date. So the old copy has to go first, or it stays as it is.
+		only.delete()
+		ant.zip(destfile: only) {
+			zipfileset(src: input, includes: 'dev/tabstyle/v1_8/**')
+		}
+		def output = ornitheJar.get().asFile.toPath()
+		java.nio.file.Files.createDirectories(output.parent)
+		java.nio.file.Files.deleteIfExists(output)
+		def remapper = TinyRemapper.newRemapper()
+				.withMappings(TinyUtils.createTinyMappingProvider(mappings.toPath(), 'legacy', 'ornithe'))
+				.extension(new MixinExtension())
+				.build()
+		try {
+			new OutputConsumerPath.Builder(output).build().withCloseable { consumer ->
+				// The game itself, so that names used through a subclass are found too.
+				remapper.readClassPath(legacyGame().toPath())
+				remapper.readInputs(only.toPath())
+				remapper.apply(consumer)
+			}
+		} finally {
+			remapper.finish()
+		}
+	}
+}
+
+tasks.register('mergedJar', Jar) {
+	group = 'build'
+	description = 'Joins the three parts into one jar for every supported Minecraft version.'
+	dependsOn parts.collect { "build_${it}" } + ['ornitheCopy']
+	archiveBaseName = 'tabstyle'
+	destinationDirectory = layout.buildDirectory.dir('libs')
+	duplicatesStrategy = DuplicatesStrategy.FAIL
+
+	// Shared code, resources and fabric.mod.json come from the 1.8.9 part, which is compiled for Java 8.
+	from(zipTree(partJar('v1_8'))) {
+		exclude 'META-INF/**'
+	}
+	from(zipTree(ornitheJar)) {
+		include 'dev/tabstyle/v1_8o/**'
+	}
+	from(zipTree(partJar('v1_21'))) {
+		include 'dev/tabstyle/v1_21/**'
+	}
+	from(zipTree(partJar('v26'))) {
+		include 'dev/tabstyle/v26/**'
+	}
+	from('LICENSE') {
+		rename { "${it}_tabstyle" }
+	}
+}
+
+tasks.named('assemble') {
+	dependsOn 'mergedJar'
+}

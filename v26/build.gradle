@@ -1,0 +1,26 @@
+// Minecraft 26.3 and newer. Minecraft is not obfuscated any more, so nothing is remapped.
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+apply from: '../gradle/shared.gradle'
+
+// Starts the real game and clicks through the menu: ../gradlew -p v26 runClientGameTest
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'tabstyle-test'
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}

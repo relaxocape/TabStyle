@@ -1,0 +1,32 @@
+{
+	"schemaVersion": 1,
+	"id": "tabstyle",
+	"version": "${version}",
+	"name": "TabStyle",
+	"description": "Design your own name in the tab list: colors, gradients, backgrounds, prefixes and effects, with a live menu. One jar for Minecraft 1.8.9 (Legacy Fabric), 1.21.11 and 26.3 or newer.",
+	"authors": ["relaxocape"],
+	"license": "MIT",
+	"icon": "assets/tabstyle/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["dev.tabstyle.common.TabStyle"],
+		"modmenu": ["dev.tabstyle.common.ModMenuEntry"]
+	},
+	"mixins": [
+		"tabstyle.v1_8.mixins.json",
+		"tabstyle.v1_8o.mixins.json",
+		"tabstyle.v1_21.mixins.json",
+		"tabstyle.v26.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.15.0",
+		"minecraft": ["1.8.9", "1.21.11", ">=26.3- <27-"],
+		"java": ">=8"
+	},
+	"recommends": {
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*"
+	}
+}

@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.tabstyle.v26.mixin",
+  "plugin": "dev.tabstyle.common.MixinGate$V26",
+  "compatibilityLevel": "JAVA_8",
+  
+  "client": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

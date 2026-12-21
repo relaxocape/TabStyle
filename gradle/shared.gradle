@@ -1,0 +1,33 @@
+// Settings every version part shares. The shared code lives in ../common and is compiled into each part, so that it
+// is checked against every Minecraft version. The final jar takes it from the 1.8.9 part, which is built for Java 8.
+
+version = rootProject.file('../version.txt').text.trim()
+group = 'dev.tabstyle'
+base.archivesName = project.name
+
+sourceSets {
+	main {
+		java.srcDir '../common/src/main/java'
+		resources.srcDir '../common/src/main/resources'
+	}
+	stubs {
+		java.srcDir '../common/stubs'
+	}
+}
+
+dependencies {
+	// Mod Menu's two interfaces, for the settings button. Never packaged; the real ones come with Mod Menu.
+	compileOnly sourceSets.stubs.output
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') {
+		expand 'version': version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.encoding = 'UTF-8'
+}

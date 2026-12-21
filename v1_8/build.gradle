@@ -1,0 +1,28 @@
+// Minecraft 1.8.9 with Legacy Fabric, as used by OneClient. Built for Java 8. The shared code in the final jar comes
+// from this part, so that it runs on Java 8 too.
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'legacy-looming' version "${loom_version}" // must match fabric-loom's version
+}
+
+apply from: '../gradle/shared.gradle'
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings(legacy.yarn(project.minecraft_version, project.yarn_build))
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 8
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_1_8
+	targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+// 1.8.9 is played on Java 8, so the test client runs on it too.
+tasks.withType(JavaExec).configureEach {
+	javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+}

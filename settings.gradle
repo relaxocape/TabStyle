@@ -1,0 +1,3 @@
+// The three version parts are separate builds, because each needs its own Loom setup. This build runs all three and
+// joins their output into the one jar that is released.
+rootProject.name = 'tabstyle'
