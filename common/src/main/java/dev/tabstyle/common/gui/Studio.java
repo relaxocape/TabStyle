@@ -2,6 +2,7 @@ package dev.tabstyle.common.gui;
 
 import dev.tabstyle.common.Config;
 import dev.tabstyle.common.Links;
+import dev.tabstyle.common.Online;
 import dev.tabstyle.common.TabStyle;
 import dev.tabstyle.common.Gfx;
 import dev.tabstyle.common.Names;
@@ -24,15 +25,24 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
-/** The TabStyle menu: live preview on top, pages on the left, settings on the right. Every change applies at once. */
+/**
+ * The TabStyle menu: live preview on top, pages on the left, settings on the right. Every change applies at once.
+ *
+ * <p>Four pages, from quick to detailed: pick a look, change its parts, other players, and where everything shows. The
+ * parts of a design are folded away until they are needed, and each says in a few words what it is set to.
+ */
 public final class Studio {
-    private enum Page { LOOKS, NAME, STYLE, COLOR, BACKDROP, EFFECTS, OPTIONS }
+    private enum Page { LOOKS, CUSTOMIZE, FRIENDS, SETTINGS }
+
+    /** The parts of a design on the Customize page. At most one is open. */
+    private enum Part { NAME, COLORS, LETTERS, BACKGROUND, EFFECTS }
 
     private static final int HEADER = 22;
     private static final int FOOTER = 24;
     private static final int NOWHERE = -10_000;
 
     private static Page page = Page.LOOKS; // reopening the menu returns to the page used last
+    private static Part open;
 
     private final Runnable close;
     private final TextMetrics font;
@@ -69,6 +79,19 @@ public final class Studio {
     private String tipText;
     private long tipSince;
     private double switchKnob = -1;
+    /** The design the menu was last built for. Joining another server or changing the account swaps it. */
+    private NameStyle shown;
+    private Online.State seenOnline = Online.state();
+    private String friendName = "";
+    /** Set while typing when the page needs other rows now. Done right after the key was handled. */
+    private boolean reshape;
+
+    private void reshapeIfNeeded() {
+        if (reshape) {
+            reshape = false;
+            rebuildWhileTyping();
+        }
+    }
 
     /** Close goes back to wherever the menu was opened from. */
     public Studio(Runnable close) {
@@ -87,7 +110,7 @@ public final class Studio {
     }
 
     NameStyle style() {
-        return Config.get().style;
+        return Config.get().style();
     }
 
     String username() {
@@ -109,6 +132,7 @@ public final class Studio {
     }
 
     void changed() {
+        Config.touch();
         unsaved = true;
         idleTicks = 0;
     }
@@ -169,6 +193,7 @@ public final class Studio {
 
     /** Called when the menu opens and whenever the window changes size. */
     public void init(int width, int height) {
+        Config.refresh();
         this.width = width;
         this.height = height;
         panelW = Math.min(width - 12, 480);
@@ -179,11 +204,12 @@ public final class Studio {
         for (Page p : Page.values()) {
             widest = Math.max(widest, font.width(pageName(p)));
         }
+        widest = Math.max(widest, font.width(Draw.tr("scope.label")) - 6);
+        widest = Math.max(widest, font.width(Draw.tr("scope.everywhere")));
         railW = Math.min(widest + 23, panelW / 3);
         previewH = panelH >= 290 ? 80 : 46;
-        if (history == null) {
-            history = new History();
-            history.push(StyleCodec.toJson(style()));
+        if (history == null || shown != style()) {
+            startHistory();
         }
         if (picker != null) {
             // The window changed size. The colour is already applied, so closing loses nothing.
@@ -193,7 +219,24 @@ public final class Studio {
         rebuild();
     }
 
+    private void startHistory() {
+        shown = style();
+        history = new History();
+        history.push(StyleCodec.toJson(shown));
+    }
+
     public void tick() {
+        Config.refresh();
+        if (shown != style()) {
+            startHistory();
+            rebuild();
+        }
+        if (seenOnline != Online.state()) {
+            seenOnline = Online.state();
+            if (page == Page.FRIENDS) {
+                rebuildWhileTyping();
+            }
+        }
         idleTicks++;
         if (unsaved && idleTicks >= 10 && held == null) {
             snapshot();
@@ -216,6 +259,8 @@ public final class Studio {
         }
         Config.get().save();
         unsaved = false;
+        TabStyle.platform().refreshChat();
+        Online.sync();
     }
 
     private void onClose() {
@@ -233,23 +278,14 @@ public final class Studio {
         tipOwner = null;
         controls.clear();
         switch (page) {
-            case NAME:
-                namePage();
+            case CUSTOMIZE:
+                customizePage();
                 break;
-            case STYLE:
-                stylePage();
+            case FRIENDS:
+                friendsPage();
                 break;
-            case COLOR:
-                colorPage();
-                break;
-            case BACKDROP:
-                backdropPage();
-                break;
-            case EFFECTS:
-                effectsPage();
-                break;
-            case OPTIONS:
-                optionsPage();
+            case SETTINGS:
+                settingsPage();
                 break;
             default:
                 looksPage();
@@ -269,54 +305,239 @@ public final class Studio {
         place();
     }
 
+    /** Rebuilds the page and goes on typing in the same field. */
+    private void rebuildWhileTyping() {
+        int at = boxes().indexOf(focused);
+        rebuild();
+        List<TextBox> boxes = boxes();
+        if (at >= 0 && at < boxes.size()) {
+            focus(boxes.get(at));
+            followFocus();
+        }
+    }
+
     private void looksPage() {
+        if (!Config.get().onlineAsked) {
+            add(new Controls.Heading(this, Draw.tr("online.title")));
+            add(new Controls.Note(this, Draw.tr("online.ask")));
+            add(new Controls.Buttons(this,
+                    new Controls.Buttons.Item(Draw.tr("online.ask.yes"), () -> answerOnline(true)),
+                    new Controls.Buttons.Item(Draw.tr("online.ask.no"), () -> answerOnline(false))));
+        }
+        List<Config.Look> saved = Config.get().looks;
+        if (!saved.isEmpty()) {
+            ownLooks(saved);
+        }
         add(new Controls.Heading(this, Draw.tr("looks.builtin")));
         List<Controls.Looks.Item> items = new ArrayList<>();
         for (Presets.Preset preset : Presets.ALL) {
-            items.add(new Controls.Looks.Item(preset.name(), preset.style().withWordsOf(style()),
+            items.add(new Controls.Looks.Item(username(), preset.name(), preset.style().withWordsOf(style()),
                     () -> replaceStyle(preset.style().withWordsOf(style())), null));
         }
         add(new Controls.Looks(this, items));
 
+        Config config = Config.get();
+        add(new Controls.Heading(this, Draw.tr("button.surprise")));
+        add(new Controls.Chips<>(this, Draw.tr("surprise.keep"),
+                Text.listOf(Part.COLORS, Part.LETTERS, Part.BACKGROUND, Part.EFFECTS), Studio::partName, this::locked, part -> {
+            switch (part) {
+                case COLORS:
+                    config.lockColors = !config.lockColors;
+                    break;
+                case LETTERS:
+                    config.lockLetters = !config.lockLetters;
+                    break;
+                case BACKGROUND:
+                    config.lockBackground = !config.lockBackground;
+                    break;
+                default:
+                    config.lockEffects = !config.lockEffects;
+                    break;
+            }
+        }).tip(Draw.tr("surprise.tip")));
+        if (saved.isEmpty()) {
+            ownLooks(saved);
+        }
+    }
+
+    private boolean locked(Part part) {
+        Config config = Config.get();
+        switch (part) {
+            case COLORS:
+                return config.lockColors;
+            case LETTERS:
+                return config.lockLetters;
+            case BACKGROUND:
+                return config.lockBackground;
+            default:
+                return config.lockEffects;
+        }
+    }
+
+    private void ownLooks(List<Config.Look> saved) {
         add(new Controls.Heading(this, Draw.tr("looks.mine")));
         add(new Controls.Buttons(this,
                 new Controls.Buttons.Item(Draw.tr("looks.save"), this::saveLook),
                 new Controls.Buttons.Item(Draw.tr("looks.copy"), this::copyCode),
                 new Controls.Buttons.Item(Draw.tr("looks.paste"), this::pasteCode)));
-        List<Config.Look> saved = Config.get().looks;
         if (saved.isEmpty()) {
             add(new Controls.Note(this, Draw.tr("looks.none")));
-        } else {
-            List<Controls.Looks.Item> mine = new ArrayList<>();
-            for (Config.Look look : saved) {
-                mine.add(new Controls.Looks.Item(look.name, look.style, () -> replaceStyle(look.style.copy()), () -> {
-                    saved.remove(look);
-                    say(Draw.tr("message.deleted", look.name));
-                    changed();
-                    rebuild();
-                }));
+            return;
+        }
+        List<Controls.Looks.Item> mine = new ArrayList<>();
+        for (Config.Look look : saved) {
+            mine.add(new Controls.Looks.Item(username(), look.name, look.style, () -> replaceStyle(look.style.copy()), () -> {
+                saved.remove(look);
+                say(Draw.tr("message.deleted", look.name));
+                changed();
+                rebuild();
+            }));
+        }
+        add(new Controls.Looks(this, mine));
+    }
+
+    // ---- Customize ----------------------------------------------------------------------------------------------
+
+    private static String partName(Part part) {
+        return Draw.tr("part." + part.name().toLowerCase(Locale.ROOT));
+    }
+
+    private void customizePage() {
+        part(Part.NAME, nameSummary(), null, this::namePart);
+        part(Part.COLORS, choice("color.mode", style().paint), this::colorBar, this::colorPart);
+        part(Part.LETTERS, lettersSummary(), null, this::lettersPart);
+        part(Part.BACKGROUND, backgroundSummary(), null, this::backgroundPart);
+        part(Part.EFFECTS, effectsSummary(), null, this::effectsPart);
+    }
+
+    private void part(Part part, String summary, Supplier<List<Integer>> colors, Runnable content) {
+        boolean isOpen = open == part;
+        add(new Controls.Section(this, partName(part), summary, colors, isOpen, () -> {
+            open = isOpen ? null : part;
+            rebuild();
+            for (Control c : controls) {
+                if (!isOpen && c instanceof Controls.Section && ((Controls.Section) c).isOpen()) {
+                    scrollTarget = clampScroll(c.contentY);
+                }
             }
-            add(new Controls.Looks(this, mine));
+        }));
+        if (isOpen) {
+            content.run();
         }
     }
 
-    private void namePage() {
+    private String nameSummary() {
+        NameStyle s = style();
+        String name = Text.isBlank(s.nickname) ? username() : Text.strip(s.nickname);
+        return Text.strip(Text.strip(s.prefix.text) + " " + name + " " + Text.strip(s.suffix.text));
+    }
+
+    private List<Integer> colorBar() {
+        NameStyle s = style();
+        if (s.paint == PaintMode.SOLID) {
+            return Text.listOf(s.colors.get(0));
+        }
+        if (s.paint == PaintMode.GRADIENT) {
+            return s.colors;
+        }
+        List<Integer> rainbow = new ArrayList<>();
+        for (int i = 0; i <= 6; i++) {
+            rainbow.add(Colors.hsv(i / 6.0, s.rainbowSaturation, 1));
+        }
+        return rainbow;
+    }
+
+    private String lettersSummary() {
+        NameStyle s = style();
+        List<String> on = new ArrayList<>();
+        if (s.typeface != NameStyle.Typeface.DEFAULT) {
+            on.add(choice("style.font", s.typeface));
+        }
+        if (s.letters != NameStyle.Letters.NORMAL) {
+            on.add(choice("name.letters", s.letters));
+        }
+        note(on, s.bold, "format.bold");
+        note(on, s.italic, "format.italic");
+        note(on, s.underline, "format.underline");
+        note(on, s.strikethrough, "format.strike");
+        note(on, s.obfuscated, "format.magic");
+        note(on, s.outline, "style.outline.short");
+        note(on, s.line != NameStyle.Line.NONE, "style.line");
+        return on.isEmpty() ? Draw.tr("name.letters.normal") : String.join(", ", on);
+    }
+
+    private String backgroundSummary() {
+        NameStyle s = style();
+        List<String> on = new ArrayList<>();
+        if (s.backdrop != Backdrop.NONE) {
+            on.add(choice("backdrop.shape", s.backdrop));
+        }
+        note(on, s.border, "backdrop.border");
+        return on.isEmpty() ? Draw.tr("backdrop.shape.none") : String.join(", ", on);
+    }
+
+    private String effectsSummary() {
+        NameStyle s = style();
+        List<String> on = new ArrayList<>();
+        if (s.anim != NameStyle.Anim.NONE) {
+            on.add(choice("effects.anim", s.anim));
+        }
+        if (s.motion != NameStyle.Motion.NONE) {
+            on.add(choice("effects.motion", s.motion));
+        }
+        note(on, s.sparkles, "effects.sparkles");
+        return on.isEmpty() ? Draw.tr("effects.anim.none") : String.join(", ", on);
+    }
+
+    private static void note(List<String> list, boolean on, String key) {
+        if (on) {
+            list.add(Draw.tr(key));
+        }
+    }
+
+    private static String choice(String key, Enum<?> value) {
+        return Draw.tr(key + "." + value.name().toLowerCase(Locale.ROOT));
+    }
+
+    private void namePart() {
         add(field("name.nickname", style().nickname, username(), NameStyle.MAX_NAME, t -> style().nickname = t));
-        add(field("name.prefix", style().prefix.text, Draw.tr("name.prefix.hint"), NameStyle.MAX_AFFIX, t -> style().prefix.text = t));
-        add(field("name.suffix", style().suffix.text, Draw.tr("name.suffix.hint"), NameStyle.MAX_AFFIX, t -> style().suffix.text = t));
-        Controls.TextField prefixField = (Controls.TextField) controls.get(1);
+        affix("name.prefix", () -> style().prefix);
+        Controls.TextField prefixField = lastTextField();
+        affix("name.suffix", () -> style().suffix);
         add(new Controls.Note(this, Draw.tr("name.symbols")));
         add(new Controls.Symbols(this, symbol -> {
             Controls.TextField target = lastField != null ? lastField : prefixField;
             target.box.setValue(target.box.getValue() + symbol);
+            if (focused == null) {
+                focus(target.box); // so that the next symbol goes there too
+            }
+            reshapeIfNeeded();
         }));
-        add(chips("name.letters", NameStyle.Letters.values(), () -> style().letters, v -> style().letters = v));
-        affixOptions("name.prefix.options", () -> style().prefix);
-        affixOptions("name.suffix.options", () -> style().suffix);
     }
 
-    private void affixOptions(String heading, Supplier<NameStyle.Affix> affix) {
-        add(new Controls.Heading(this, Draw.tr(heading)));
+    private Controls.TextField lastTextField() {
+        for (int i = controls.size() - 1; ; i--) {
+            if (controls.get(i) instanceof Controls.TextField) {
+                return (Controls.TextField) controls.get(i);
+            }
+        }
+    }
+
+    /** The field for text next to the name. How that text looks only becomes a question once there is some. */
+    private void affix(String key, Supplier<NameStyle.Affix> affix) {
+        add(field(key, affix.get().text, Draw.tr(key + ".hint"), NameStyle.MAX_AFFIX, t -> {
+            boolean wasEmpty = affix.get().isEmpty();
+            affix.get().text = t;
+            if (wasEmpty != affix.get().isEmpty()) {
+                reshape = true;
+            }
+        }));
+        if (!affix.get().isEmpty()) {
+            affixOptions(affix);
+        }
+    }
+
+    private void affixOptions(Supplier<NameStyle.Affix> affix) {
         add(new Controls.Chips<>(this, Draw.tr("affix.bracket"), Text.listOf(NameStyle.Bracket.values()),
                 b -> b == NameStyle.Bracket.NONE ? Draw.tr("affix.bracket.none") : b.open + " " + b.close,
                 () -> affix.get().bracket, v -> affix.get().bracket = v));
@@ -328,8 +549,9 @@ public final class Studio {
         add(toggle("affix.space", () -> affix.get().space, v -> affix.get().space = v, false));
     }
 
-    private void stylePage() {
+    private void lettersPart() {
         add(new Controls.FormatBar(this));
+        add(chips("name.letters", NameStyle.Letters.values(), () -> style().letters, v -> style().letters = v));
         add(chips("style.font", NameStyle.Typeface.values(), () -> style().typeface, v -> style().typeface = v));
         add(chips("style.line", NameStyle.Line.values(), () -> style().line, v -> style().line = v));
         if (style().line != NameStyle.Line.NONE) {
@@ -350,7 +572,7 @@ public final class Studio {
         }
     }
 
-    private void colorPage() {
+    private void colorPart() {
         add(chips("color.mode", PaintMode.values(), () -> style().paint, v -> style().paint = v));
         switch (style().paint) {
             case GRADIENT:
@@ -384,7 +606,7 @@ public final class Studio {
         sample.paint = PaintMode.GRADIENT;
         sample.colors = new ArrayList<>(java.util.Arrays.asList(colors));
         sample.bold = style().bold;
-        items.add(new Controls.Looks.Item(name, sample, () -> {
+        items.add(new Controls.Looks.Item(username(), name, sample, () -> {
             style().paint = PaintMode.GRADIENT;
             style().colors = new ArrayList<>(java.util.Arrays.asList(colors));
             changed();
@@ -392,7 +614,7 @@ public final class Studio {
         }, null));
     }
 
-    private void backdropPage() {
+    private void backgroundPart() {
         add(chips("backdrop.shape", Backdrop.values(), () -> style().backdrop, v -> style().backdrop = v));
         if (style().backdrop != Backdrop.NONE) {
             add(chips("backdrop.paint", BackdropPaint.values(), () -> style().backdropPaint, v -> style().backdropPaint = v));
@@ -407,7 +629,6 @@ public final class Studio {
                 add(toggle("backdrop.flow", () -> style().backdropFlow, v -> style().backdropFlow = v, false));
             }
         }
-        add(new Controls.Heading(this, Draw.tr("backdrop.border")));
         add(toggle("backdrop.border.show", () -> style().border, v -> style().border = v, true));
         if (style().border) {
             add(toggle("backdrop.border.match", () -> style().borderMatchesName, v -> style().borderMatchesName = v, true));
@@ -417,7 +638,7 @@ public final class Studio {
         }
     }
 
-    private void effectsPage() {
+    private void effectsPart() {
         if (Config.get().reduceMotion) {
             add(new Controls.Note(this, Draw.tr("effects.reduced")));
         }
@@ -431,23 +652,153 @@ public final class Studio {
         if (style().sparkles) {
             add(swatch("effects.sparkles.color", () -> style().sparkleColor, c -> style().sparkleColor = c));
         }
-        add(new Controls.Slider(this, Draw.tr("effects.speed"), 0.1, 3, 1, () -> style().animSpeed,
-                v -> style().animSpeed = v, Studio::times));
+        if (style().anim != NameStyle.Anim.NONE || style().motion != NameStyle.Motion.NONE || style().sparkles
+                || style().backdropFlow) {
+            add(new Controls.Slider(this, Draw.tr("effects.speed"), 0.1, 3, 1, () -> style().animSpeed,
+                    v -> style().animSpeed = v, Studio::times));
+        }
     }
 
-    private void optionsPage() {
+    // ---- Friends ------------------------------------------------------------------------------------------------
+
+    private void answerOnline(boolean yes) {
+        switchOnline(yes);
+        say(Draw.tr(yes ? "message.online.on" : "message.online.later"));
+        rebuild();
+    }
+
+    private void switchOnline(boolean on) {
         Config config = Config.get();
+        config.online = on;
+        config.onlineAsked = true;
+        config.save();
+        Online.sync();
+        seenOnline = Online.state();
+    }
+
+    private void friendsPage() {
+        Config config = Config.get();
+        add(new Controls.Heading(this, Draw.tr("friends.title")));
+        add(new Controls.Note(this, Draw.tr("friends.how")));
+        add(new Controls.TextField(this, Draw.tr("friends.name"), friendName, Draw.tr("friends.name.hint"), 16, t -> friendName = t));
+        add(new Controls.Buttons(this,
+                new Controls.Buttons.Item(Draw.tr("friends.add"), this::addFriend),
+                new Controls.Buttons.Item(Draw.tr("friends.copy"), this::copyCode)));
+        if (!config.friends.isEmpty()) {
+            List<Controls.Looks.Item> items = new ArrayList<>();
+            for (Config.Friend friend : config.friends) {
+                items.add(new Controls.Looks.Item(friend.name, friend.name, friend.style, () -> say(Draw.tr("message.friend.how", friend.name)), () -> {
+                    config.friends.remove(friend);
+                    say(Draw.tr("message.deleted", friend.name));
+                    changed();
+                    rebuild();
+                }));
+            }
+            add(new Controls.Looks(this, items));
+        }
+
+        add(new Controls.Heading(this, Draw.tr("online.title")));
+        add(toggle("online.toggle", () -> config.online, this::switchOnline, true));
+        add(new Controls.Note(this, Draw.tr("online." + (config.online ? Online.state().name().toLowerCase(Locale.ROOT) : "off"))));
+        add(new Controls.Note(this, Draw.tr("online.privacy")));
+    }
+
+    private void addFriend() {
+        String code = TabStyle.platform().clipboard();
+        NameStyle style = StyleCodec.fromCode(code);
+        if (style == null) {
+            say(Draw.tr("message.badcode"));
+            return;
+        }
+        String typed = Text.strip(friendName);
+        String name = typed.isEmpty() ? StyleCodec.ownerOf(code) : typed;
+        if (!StyleCodec.isUsername(name)) {
+            say(Draw.tr("message.friend.name"));
+            return;
+        }
+        if (name.equalsIgnoreCase(username())) {
+            say(Draw.tr("message.friend.self"));
+            return;
+        }
+        Config config = Config.get();
+        Config.Friend friend = config.friend(name);
+        if (friend == null) {
+            if (config.friends.size() >= Config.MAX_FRIENDS) {
+                say(Draw.tr("message.full"));
+                return;
+            }
+            friend = new Config.Friend();
+            friend.name = name;
+            config.friends.add(friend);
+        }
+        friend.style = style;
+        friendName = "";
+        say(Draw.tr("message.friend.added", name));
+        changed();
+        rebuild();
+    }
+
+    // ---- Settings -----------------------------------------------------------------------------------------------
+
+    private void settingsPage() {
+        Config config = Config.get();
+        add(new Controls.Heading(this, Draw.tr("settings.where")));
         add(toggle("options.tag", () -> config.nameTag, v -> config.nameTag = v, false).tip(Draw.tr("options.tag.tip")));
+        add(toggle("options.chat", () -> config.chat, v -> config.chat = v, false).tip(Draw.tr("options.chat.tip")));
+
+        add(new Controls.Heading(this, Draw.tr("settings.servers")));
+        if (config.server() != null) {
+            add(new Controls.Toggle(this, Draw.tr("servers.own", serverName(config.server())), config::hasServerLook, v -> switchScope(), false));
+        }
+        if (config.account().servers.isEmpty()) {
+            add(new Controls.Note(this, Draw.tr("servers.none")));
+        } else {
+            List<Controls.Looks.Item> items = new ArrayList<>();
+            for (Config.ServerLook look : config.account().servers) {
+                items.add(new Controls.Looks.Item(username(), serverName(look.address), look.style,
+                        () -> say(Draw.tr(look.active ? "message.server.on" : "message.server.off", serverName(look.address))), () -> {
+                    config.removeServerLook(look);
+                    say(Draw.tr("message.deleted", serverName(look.address)));
+                    changed();
+                    afterSwitch();
+                }));
+            }
+            add(new Controls.Looks(this, items));
+        }
+
+        add(new Controls.Heading(this, Draw.tr("settings.more")));
         add(toggle("options.keep", () -> config.keepServerText, v -> config.keepServerText = v, false).tip(Draw.tr("options.keep.tip")));
         add(toggle("options.find", () -> config.findInCustomLists, v -> config.findInCustomLists = v, false).tip(Draw.tr("options.find.tip")));
         add(toggle("options.reduce", () -> config.reduceMotion, v -> config.reduceMotion = v, false).tip(Draw.tr("options.reduce.tip")));
-        add(new Controls.Heading(this, Draw.tr("options.about")));
-        add(new Controls.Note(this, Draw.tr("options.visibility")));
-        add(new Controls.Note(this, Draw.tr("options.open")));
         add(new Controls.Buttons(this, new Controls.Buttons.Item(Draw.tr("options.reset"), () -> {
             replaceStyle(new NameStyle());
             say(Draw.tr("message.reset"));
         })));
+
+        add(new Controls.Heading(this, Draw.tr("options.about")));
+        add(new Controls.Note(this, Draw.tr("options.account", username())));
+        add(new Controls.Note(this, Draw.tr("options.open")));
+    }
+
+    private static String serverName(String address) {
+        return Config.SINGLEPLAYER.equals(address) ? Draw.tr("scope.singleplayer") : address;
+    }
+
+    /** Switches between the usual design and one that only this server gets. */
+    private void switchScope() {
+        Config config = Config.get();
+        boolean own = !config.hasServerLook();
+        config.setServerLook(own);
+        say(own ? Draw.tr("message.scope.server", serverName(config.server())) : Draw.tr("message.scope.everywhere"));
+        changed();
+        afterSwitch();
+    }
+
+    private void afterSwitch() {
+        if (shown != style()) {
+            startHistory();
+        }
+        rebuild();
     }
 
     private void add(Control c) {
@@ -483,7 +834,8 @@ public final class Studio {
 
     private void replaceStyle(NameStyle style) {
         snapshot();
-        Config.get().style = style.sanitize();
+        Config.get().setStyle(style.sanitize());
+        shown = style();
         changed();
         snapshot();
         rebuild();
@@ -491,7 +843,8 @@ public final class Studio {
 
     private void restore(String json) {
         if (json != null) {
-            Config.get().style = StyleCodec.fromJson(json);
+            Config.get().setStyle(StyleCodec.fromJson(json));
+            shown = style();
             changed();
             rebuild();
         }
@@ -508,7 +861,21 @@ public final class Studio {
     }
 
     private void surprise() {
-        replaceStyle(Presets.random(random).withWordsOf(style()));
+        NameStyle now = style();
+        NameStyle next = Presets.random(random).withWordsOf(now);
+        if (locked(Part.COLORS)) {
+            next.takeColors(now);
+        }
+        if (locked(Part.LETTERS)) {
+            next.takeLetters(now);
+        }
+        if (locked(Part.BACKGROUND)) {
+            next.takeBackground(now);
+        }
+        if (locked(Part.EFFECTS)) {
+            next.takeEffects(now);
+        }
+        replaceStyle(next);
     }
 
     private void saveLook() {
@@ -528,7 +895,6 @@ public final class Studio {
         looks.add(look);
         changed();
         rebuild();
-        scrollTarget = clampScroll(contentH);
         say(Draw.tr("message.saved", name));
     }
 
@@ -537,7 +903,7 @@ public final class Studio {
     }
 
     private void copyCode() {
-        TabStyle.platform().setClipboard(StyleCodec.toCode(style()));
+        TabStyle.platform().setClipboard(StyleCodec.toCode(style(), username()));
         say(Draw.tr("message.copied"));
     }
 
@@ -574,6 +940,11 @@ public final class Studio {
         return top + panelH - FOOTER;
     }
 
+    /** How far the page is scrolled down, for the automatic tests. */
+    public int scrolled() {
+        return (int) Math.round(scroll);
+    }
+
     private double clampScroll(double v) {
         return Math.max(0, Math.min(v, contentH + 10 - (contentBottom() - contentTop())));
     }
@@ -602,7 +973,16 @@ public final class Studio {
     }
 
     private int pageStep() {
-        return Math.min(22, (contentBottom() - contentTop() - 8) / Page.values().length);
+        return 22;
+    }
+
+    /** Bottom of the page list: which place the design is for. Only there while playing somewhere. */
+    private int scopeY() {
+        return contentBottom() - 31;
+    }
+
+    private boolean overScope(int mx, int my) {
+        return Config.get().server() != null && Control.inside(mx, my, left + 4, scopeY() + 11, railW - 8, 16);
     }
 
     private int buttonY() {
@@ -731,6 +1111,22 @@ public final class Studio {
                 g.pointer();
             }
         }
+        Config config = Config.get();
+        if (config.server() != null) {
+            boolean own = config.hasServerLook();
+            boolean hover = overScope(mx, my);
+            int y = scopeY();
+            Draw.text(g, font, Draw.fit(font, Draw.tr("scope.label"), railW - 10), left + 6, y, Draw.MUTED);
+            Draw.box(g, left + 4, y + 11, railW - 8, 16, hover ? Draw.HOVER : Draw.CONTROL);
+            if (own) {
+                Draw.frame(g, left + 4, y + 11, railW - 8, 16, accent());
+            }
+            String place = own ? serverName(config.server()) : Draw.tr("scope.everywhere");
+            Draw.centered(g, font, Draw.fit(font, place, railW - 14), left + 4, y + 15, railW - 8, Draw.TEXT);
+            if (hover) {
+                g.pointer();
+            }
+        }
     }
 
     private void drawContent(Gfx g, int mx, int my) {
@@ -791,6 +1187,10 @@ public final class Studio {
             }
         }
         String text = owner == null ? null : owner.tip;
+        if (held == null && overScope(mx, my)) {
+            Config config = Config.get();
+            text = Draw.tr(config.hasServerLook() ? "scope.tip.server" : "scope.tip.everywhere", serverName(config.server()));
+        }
         long now = System.currentTimeMillis();
         if (owner != tipOwner || (text != null && !text.equals(tipText))) {
             tipOwner = owner;
@@ -917,6 +1317,11 @@ public final class Studio {
                 return true;
             }
         }
+        if (overScope(mx, my)) {
+            Sounds.click();
+            switchScope();
+            return true;
+        }
         int y = buttonY();
         if (Control.inside(mx, my, left + 7, y, 20, 16)) {
             Sounds.click();
@@ -1022,7 +1427,9 @@ public final class Studio {
             return true;
         }
         if (focused != null && key != Key.ESCAPE) {
-            return focused.keyPressed(key, ctrl, shift);
+            boolean used = focused.keyPressed(key, ctrl, shift);
+            reshapeIfNeeded();
+            return used;
         }
         return false;
     }
@@ -1030,6 +1437,7 @@ public final class Studio {
     public void charTyped(int codePoint) {
         if (focused != null) {
             focused.charTyped(codePoint);
+            reshapeIfNeeded();
         }
     }
 }

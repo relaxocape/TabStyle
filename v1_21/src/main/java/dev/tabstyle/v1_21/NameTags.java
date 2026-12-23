@@ -17,11 +17,12 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 
 /**
- * The name above the own head. Built to share the place with other name tag mods: the game and those mods draw their
+ * The names above the heads of players with a design. Built to share the place with other name tag mods: the game and those mods draw their
  * tag as always, with their background, size and rules for hiding it, only the letters are left blank. The designed
  * name then goes on top, at exactly the position that came out of all of that.
  */
@@ -55,10 +56,10 @@ public final class NameTags {
     }
 
     public static Component restyle(Component original, Entity entity) {
-        if (original == null || !Config.get().nameTag || entity != Minecraft.getInstance().player) {
+        if (original == null || !Config.get().nameTag || !(entity instanceof Player)) {
             return original;
         }
-        return TabNames.restyleOwnTag(original, entity.getScoreboardName());
+        return TabNames.restyleTag(original, entity.getUUID(), entity.getScoreboardName());
     }
 
     /** Some servers hang the name on a separate entity above the player. A second name would overlap it. */

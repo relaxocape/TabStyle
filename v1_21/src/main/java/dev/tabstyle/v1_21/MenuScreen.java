@@ -22,6 +22,10 @@ public final class MenuScreen extends Screen {
         this.studio = new Studio(this::onClose);
     }
 
+    public Studio studio() {
+        return studio;
+    }
+
     @Override
     protected void init() {
         studio.init(width, height);

@@ -7,10 +7,13 @@ public final class NameFinder {
 
     /** Index of the name as a whole word, or -1. "Steve" is not found in "Steve2" or "xSteve". */
     public static int find(String text, String name) {
+        return find(text, name, 0);
+    }
+
+    public static int find(String text, String name, int from) {
         if (name == null || name.isEmpty()) {
             return -1;
         }
-        int from = 0;
         while (true) {
             int at = text.indexOf(name, from);
             if (at < 0) {

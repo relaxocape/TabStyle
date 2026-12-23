@@ -1,6 +1,7 @@
 package dev.tabstyle.v1_8;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import dev.tabstyle.common.VanillaHud;
 import dev.tabstyle.core.Glyph;
 import dev.tabstyle.v1_8.mixin.TextRendererAccess;
 import net.minecraft.client.font.TextRenderer;

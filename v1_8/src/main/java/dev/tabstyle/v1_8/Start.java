@@ -1,6 +1,8 @@
 package dev.tabstyle.v1_8;
 
+import dev.tabstyle.common.Config;
 import dev.tabstyle.common.Entry;
+import dev.tabstyle.common.Online;
 import dev.tabstyle.common.TabStyle;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
@@ -31,6 +33,8 @@ public final class Start implements Entry {
     }
 
     public static void tick(MinecraftClient client) {
+        Config.refresh();
+        Online.tick();
         while (OPEN.wasPressed()) {
             openRequested = true;
         }

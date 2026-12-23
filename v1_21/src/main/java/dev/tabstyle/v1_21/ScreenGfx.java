@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import dev.tabstyle.common.Gfx;
 import dev.tabstyle.common.TabStyle;
 import dev.tabstyle.common.TextMetrics;
+import dev.tabstyle.common.VanillaHud;
 import dev.tabstyle.core.Glyph;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -52,6 +53,14 @@ final class ScreenGfx implements Gfx, ModernCanvas {
 
     @Override
     public void text(Layer layer, Component text, float x, float y, int argb, boolean shadow) {
+        if (!shadow && VanillaHud.recordsText()) {
+            VanillaHud.withoutShadow(() -> put(text, x, y, argb, false));
+        } else {
+            put(text, x, y, argb, shadow);
+        }
+    }
+
+    private void put(Component text, float x, float y, int argb, boolean shadow) {
         int wholeX = (int) Math.floor(x);
         int wholeY = (int) Math.floor(y);
         if (wholeX == x && wholeY == y) {

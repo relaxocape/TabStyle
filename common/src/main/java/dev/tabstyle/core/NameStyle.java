@@ -182,6 +182,68 @@ public final class NameStyle {
         return c;
     }
 
+    /**
+     * What a chat line can show: colours, letters and formats. Everything that needs drawing or moves is left out, so
+     * that lines keep their height and stay easy to read.
+     */
+    public NameStyle forChat() {
+        NameStyle c = copy();
+        c.anim = Anim.NONE;
+        c.motion = Motion.NONE;
+        c.sparkles = false;
+        c.backdrop = Backdrop.NONE;
+        c.border = false;
+        c.outline = false;
+        c.shadow = Shadow.NORMAL;
+        c.line = Line.NONE;
+        return c;
+    }
+
+    public void takeColors(NameStyle from) {
+        paint = from.paint;
+        colors = new ArrayList<>(from.colors);
+        rainbowSpread = from.rainbowSpread;
+        rainbowSaturation = from.rainbowSaturation;
+    }
+
+    public void takeLetters(NameStyle from) {
+        letters = from.letters;
+        bold = from.bold;
+        italic = from.italic;
+        underline = from.underline;
+        strikethrough = from.strikethrough;
+        obfuscated = from.obfuscated;
+        typeface = from.typeface;
+        shadow = from.shadow;
+        shadowColor = from.shadowColor;
+        outline = from.outline;
+        outlineColor = from.outlineColor;
+        outlineSize = from.outlineSize;
+        line = from.line;
+        lineMatchesName = from.lineMatchesName;
+        lineColor = from.lineColor;
+    }
+
+    public void takeBackground(NameStyle from) {
+        backdrop = from.backdrop;
+        backdropPaint = from.backdropPaint;
+        backdropColors = new ArrayList<>(from.backdropColors);
+        backdropOpacity = from.backdropOpacity;
+        backdropFlow = from.backdropFlow;
+        border = from.border;
+        borderMatchesName = from.borderMatchesName;
+        borderColor = from.borderColor;
+    }
+
+    public void takeEffects(NameStyle from) {
+        anim = from.anim;
+        animSpeed = from.animSpeed;
+        motion = from.motion;
+        motionSize = from.motionSize;
+        sparkles = from.sparkles;
+        sparkleColor = from.sparkleColor;
+    }
+
     /** Repairs missing, out of range or hostile values so that no later code has to worry about them. */
     public NameStyle sanitize() {
         nickname = clean(nickname, MAX_NAME);

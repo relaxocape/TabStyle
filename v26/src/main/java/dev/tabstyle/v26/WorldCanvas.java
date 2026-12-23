@@ -2,9 +2,19 @@ package dev.tabstyle.v26;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.tabstyle.core.Colors;
+import dev.tabstyle.core.Glyph;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.network.chat.Component;
+import org.joml.Matrix4f;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /** Draws in the world above a head. The pose already faces the camera and is scaled to text pixels. */
 record WorldCanvas(OrderedSubmitNodeCollector collector, PoseStack pose, Font.DisplayMode mode, int light, boolean lettersOnly)
@@ -30,6 +40,40 @@ record WorldCanvas(OrderedSubmitNodeCollector collector, PoseStack pose, Font.Di
     public void text(Layer layer, Component text, float x, float y, int argb, boolean shadow) {
         raise(layer);
         collector.submitText(pose, x, y, text.getVisualOrderText(), shadow, mode, light, argb, 0, 0);
+        pose.popPose();
+    }
+
+    /** An outline is up to 20 copies of the letters. As one piece of geometry they cost about as much as a single text. */
+    @Override
+    public void copies(Layer layer, List<Glyph> glyphs, float x, float y, float[] offsets, int argb) {
+        if (argb >>> 24 != 255) {
+            // See-through letters mix with what is behind them, so they stay among the other texts.
+            ModernCanvas.super.copies(layer, glyphs, x, y, offsets, argb);
+            return;
+        }
+        Map<RenderType, List<TextRenderable>> parts = new HashMap<>(); // nearly always one
+        Minecraft.getInstance().font.prepareText(Texts.toComponent(glyphs).getVisualOrderText(), x, y, argb, false, false, 0)
+                .visit(new Font.GlyphVisitor() {
+                    @Override
+                    public void acceptGlyph(TextRenderable.Styled glyph) {
+                        acceptEffect(glyph);
+                    }
+
+                    @Override
+                    public void acceptEffect(TextRenderable part) {
+                        parts.computeIfAbsent(part.renderType(mode), type -> new ArrayList<>()).add(part);
+                    }
+                });
+        raise(layer);
+        parts.forEach((type, list) -> collector.submitCustomGeometry(pose, type, (at, buffer) -> {
+            Matrix4f moved = new Matrix4f();
+            for (int i = 0; i < offsets.length; i += 2) {
+                at.pose().translate(offsets[i], offsets[i + 1], 0, moved);
+                for (TextRenderable part : list) {
+                    part.render(moved, buffer, light, false);
+                }
+            }
+        }));
         pose.popPose();
     }
 

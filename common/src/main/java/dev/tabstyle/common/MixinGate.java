@@ -55,7 +55,7 @@ public abstract class MixinGate implements IMixinConfigPlugin {
 
     public static final class V1_8 extends MixinGate {
         public V1_8() {
-            super(GameVersion.V1_8, "ClientPlayerEntityMixin", "EntityRendererMixin", "GameOptionsMixin",
+            super(GameVersion.V1_8, "ChatHudMixin", "ClientPlayerEntityMixin", "EntityRendererMixin", "GameOptionsMixin",
                     "LivingEntityRendererMixin", "MinecraftClientMixin", "PlayerListHudMixin", "TextRendererAccess", "TextRendererMixin",
                     "TranslationStorageMixin");
         }
@@ -64,7 +64,7 @@ public abstract class MixinGate implements IMixinConfigPlugin {
     /** The same mixins as {@link V1_8}, in the package the build makes for Ornithe. */
     public static final class V1_8_ORNITHE extends MixinGate {
         public V1_8_ORNITHE() {
-            super(GameVersion.V1_8_ORNITHE, "ClientPlayerEntityMixin", "EntityRendererMixin", "GameOptionsMixin",
+            super(GameVersion.V1_8_ORNITHE, "ChatHudMixin", "ClientPlayerEntityMixin", "EntityRendererMixin", "GameOptionsMixin",
                     "LivingEntityRendererMixin", "MinecraftClientMixin", "PlayerListHudMixin", "TextRendererAccess", "TextRendererMixin",
                     "TranslationStorageMixin");
         }
@@ -72,7 +72,7 @@ public abstract class MixinGate implements IMixinConfigPlugin {
 
     public static final class V1_21 extends MixinGate {
         public V1_21() {
-            super(GameVersion.V1_21, "BetterTabMixin", "EntityRendererMixin", "GuiGraphicsMixin",
+            super(GameVersion.V1_21, "BetterTabMixin", "EntityRendererMixin", "GuiGraphicsMixin", "GuiMessageMixin",
                     "LivingEntityRendererMixin", "NameTagStorageMixin", "PlayerTabOverlayMixin",
                     "SubmitNodeCollectionMixin");
         }
@@ -80,7 +80,7 @@ public abstract class MixinGate implements IMixinConfigPlugin {
 
     public static final class V26 extends MixinGate {
         public V26() {
-            super(GameVersion.V26, "BetterTabMixin", "EntityRendererMixin", "GuiGraphicsExtractorMixin",
+            super(GameVersion.V26, "BetterTabMixin", "EntityRendererMixin", "GuiGraphicsExtractorMixin", "GuiMessageMixin",
                     "LivingEntityRendererMixin", "PlayerTabOverlayMixin", "SubmitNodeCollectionMixin");
         }
     }

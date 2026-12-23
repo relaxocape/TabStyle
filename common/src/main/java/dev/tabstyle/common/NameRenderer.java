@@ -19,7 +19,7 @@ import java.util.function.IntUnaryOperator;
 
 /** Draws a composed name with all its decorations. Tab list, menu preview and name tag share this exact code. */
 public final class NameRenderer {
-    private static final Measured[] MEASURED = new Measured[48]; // enough for every tile of the menu
+    private static final Measured[] MEASURED = new Measured[192]; // enough for a full tab list and every tile of the menu
     private static int nextMeasured;
 
     private NameRenderer() {
@@ -57,10 +57,13 @@ public final class NameRenderer {
             drawText(g, Layer.SHADOW, pieces(glyphs, moves, s.shadowColor), starts, moves, x + 1, y + 1, color, false);
         }
         if (s.outline && g.wants(Layer.OUTLINE)) {
-            List<List<Glyph>> outline = pieces(glyphs, moves, s.outlineColor); // the same letters serve every direction
+            List<List<Glyph>> outline = pieces(glyphs, moves, s.outlineColor);
             float[] offsets = outlineOffsets(s.outlineSize);
-            for (int i = 0; i < offsets.length; i += 2) {
-                drawText(g, Layer.OUTLINE, outline, starts, moves, x + offsets[i], y + offsets[i + 1], color, false);
+            for (int i = 0; i < outline.size(); i++) {
+                if (outline.get(i) != null) {
+                    g.copies(Layer.OUTLINE, outline.get(i), x + (moves == null ? 0 : starts[i] + moves[i][0]),
+                            y + (moves == null ? 0 : moves[i][1]), offsets, color);
+                }
             }
         }
         drawText(g, Layer.TEXT, pieces(glyphs, moves, -1), starts, moves, x, y, color, vanillaShadow);

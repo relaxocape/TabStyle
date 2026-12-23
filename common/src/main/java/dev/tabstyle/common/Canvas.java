@@ -21,6 +21,13 @@ public interface Canvas {
 
     void text(Layer layer, List<Glyph> glyphs, float x, float y, int argb, boolean shadow);
 
+    /** The same text several times, moved by pairs of x and y. */
+    default void copies(Layer layer, List<Glyph> glyphs, float x, float y, float[] offsets, int argb) {
+        for (int i = 0; i < offsets.length; i += 2) {
+            text(layer, glyphs, x + offsets[i], y + offsets[i + 1], argb, false);
+        }
+    }
+
     void fill(Layer layer, int x0, int y0, int x1, int y1, int argb);
 
     void fillGradient(Layer layer, int x0, int y0, int x1, int y1, int top, int bottom);

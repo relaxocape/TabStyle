@@ -11,20 +11,21 @@ import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.decoration.ArmorStandEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Box;
 
 import java.util.List;
 
 /**
- * The name above the own head. The game draws the tag as always, with its background and its rules for hiding it;
+ * The names above the heads of players with a design. The game draws the tag as always, with its background and its rules for hiding it;
  * only the text is swapped for the design, at exactly the place the game chose.
  */
 public final class NameTags {
     private static int checkedAt = -100;
     private static boolean serverTag;
 
-    /** The tag being drawn right now, if it is the own one. */
-    private static Entity current;
+    /** The player whose tag is being drawn right now. */
+    private static PlayerEntity current;
     private static String label;
     private static Names.Plate<String> plate;
 
@@ -68,8 +69,7 @@ public final class NameTags {
     }
 
     public static void begin(Entity entity) {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        current = entity == mc.player && Config.get().nameTag ? entity : null;
+        current = entity instanceof PlayerEntity && Config.get().nameTag ? (PlayerEntity) entity : null;
         label = null;
         plate = null;
     }
@@ -86,10 +86,10 @@ public final class NameTags {
         }
         if (!text.equals(label)) {
             label = text;
-            String username = MinecraftClient.getInstance().getSession().getUsername();
+            String username = current.getGameProfile().getName();
             // Only the line with the name. With a score below the name (like health on some servers), the game draws
             // a second label for the score, which must stay as it is.
-            plate = isNameLine(text, username) ? TabNames.restyleOwnTag(text, username) : null;
+            plate = isNameLine(text, username) ? TabNames.restyleTag(text, current.getUuid(), username) : null;
         }
         return plate;
     }

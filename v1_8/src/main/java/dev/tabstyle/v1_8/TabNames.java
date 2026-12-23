@@ -16,7 +16,10 @@ import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.world.level.LevelInfo;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -36,12 +39,20 @@ public final class TabNames {
             return original;
         }
         try {
-            MinecraftClient mc = MinecraftClient.getInstance();
-            UUID self = mc.player != null ? mc.player.getUuid() : mc.getSession().getProfile().getId();
-            boolean mine = self != null && self.equals(info.getProfile().getId());
-            Names.Plate<String> plate = compose(config, original,
-                    mine ? info.getProfile().getName() : mc.getSession().getUsername(), mine,
-                    mine && info.getGameMode() == LevelInfo.GameMode.SPECTATOR);
+            Config.refresh();
+            UUID id = info.getProfile().getId();
+            String name = info.getProfile().getName();
+            boolean spectator = info.getGameMode() == LevelInfo.GameMode.SPECTATOR;
+            Names.Plate<String> plate;
+            NameStyle style;
+            if (isSelf(id)) {
+                plate = compose(config, original, name, config.style(), true, spectator);
+            } else if ((style = Names.of(id, name)) != null) {
+                plate = compose(config, original, name, style, false, spectator);
+            } else {
+                Names.Wearer wearer = config.findInCustomLists ? Names.inCustomList(Texts.strip(original)) : null;
+                plate = wearer == null ? null : compose(config, original, wearer.name, wearer.style, false, false);
+            }
             if (plate == null) {
                 return original;
             }
@@ -53,25 +64,31 @@ public final class TabNames {
         }
     }
 
-    /** The same for the name above the own head. */
-    static Names.Plate<String> restyleOwnTag(String original, String username) {
+    private static boolean isSelf(UUID id) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        UUID self = mc.player != null ? mc.player.getUuid() : mc.getSession().getProfile().getId();
+        return self != null && self.equals(id);
+    }
+
+    /** The same for the name above a player's head. */
+    static Names.Plate<String> restyleTag(String original, UUID id, String username) {
         Config config = Config.get();
         if (!config.enabled || Names.failed()) {
             return null;
         }
         try {
-            return compose(config, original, username, true, false);
+            Config.refresh();
+            boolean mine = isSelf(id);
+            NameStyle style = mine ? config.style() : Names.of(id, username);
+            return style == null ? null : compose(config, original, username, style, mine, false);
         } catch (RuntimeException | LinkageError e) {
             Names.turnOff(e);
             return null;
         }
     }
 
-    private static Names.Plate<String> compose(Config config, String original, String username, boolean mine,
-                                               boolean spectator) {
-        if (original == null || (!mine && !config.findInCustomLists)) {
-            return null;
-        }
+    private static Names.Plate<String> compose(Config config, String original, String username, NameStyle design,
+                                               boolean mine, boolean spectator) {
         String before = "";
         String after = "";
         if (!mine || config.keepServerText) {
@@ -91,7 +108,7 @@ public final class TabNames {
             }
         }
 
-        NameStyle style = Names.effective(config);
+        NameStyle style = Names.effective(config, design);
         double time = Clock.now();
         List<Glyph> glyphs = Composer.compose(style, username, time, spectator);
         // The text the game gets keeps the same colours from frame to frame, even for moving designs. It only shows
@@ -150,8 +167,14 @@ public final class TabNames {
         int alpha = (color >>> 24) == 0 ? 255 : color >>> 24;
         int base = (alpha << 24) | 0xFFFFFF;
         int styledX = x + (plate.before.isEmpty() ? 0 : font.getStringWidth(plate.before));
-        int width = NameRenderer.draw(canvas, TabStyle.platform().metrics(), plate.glyphs, plate.style, styledX, y, alpha,
-                plate.time, shadow);
+        int width;
+        Quads.begin();
+        try {
+            width = NameRenderer.draw(canvas, TabStyle.platform().metrics(), plate.glyphs, plate.style, styledX, y, alpha,
+                    plate.time, shadow);
+        } finally {
+            Quads.end();
+        }
         if (!plate.before.isEmpty() && alpha >= 4) {
             Texts.draw(font, plate.before, x, y, base, shadow);
         }
@@ -177,6 +200,99 @@ public final class TabNames {
             // The stand-in ends with a reset, so the rest starts out plain just like it would have.
             Texts.draw(font, tail, at + width(font, plate), y, color, shadow);
         }
+    }
+
+    /** Marks lines without any name in them, which is nearly all of them. */
+    private static final List<Object> NOTHING = java.util.Collections.emptyList();
+    /** Chat lines cut into pieces: a String as it was, or the letters of a name. Kept, as lines are drawn every frame. */
+    private static final Map<String, List<Object>> CHAT = new HashMap<>();
+    private static int chatStamp = -1;
+    private static int chatWidth;
+
+    /** Draws a chat line with every known name in its design. False when there is none, so the game draws it. */
+    public static boolean drawChat(TextRenderer font, String text, float x, float y, int color, int room) {
+        Config config = Config.get();
+        if (!config.enabled || !config.chat || text == null || text.isEmpty() || Names.failed()) {
+            return false;
+        }
+        drawingOwn = true;
+        try {
+            if (chatStamp != Config.stamp() || chatWidth != room || CHAT.size() > 400) {
+                CHAT.clear();
+                chatStamp = Config.stamp();
+                chatWidth = room;
+            }
+            List<Object> pieces = CHAT.get(text);
+            if (pieces == null) {
+                pieces = cutChat(font, text, room);
+                CHAT.put(text, pieces);
+            }
+            if (pieces.isEmpty()) {
+                return false;
+            }
+            Canvas canvas = Canvas.of(new ScreenGfx(font));
+            float at = x;
+            for (Object piece : pieces) {
+                if (piece instanceof String) {
+                    Texts.draw(font, (String) piece, at, y, color, true);
+                } else {
+                    canvas.text(Canvas.Layer.TEXT, letters(piece), at, y, (color & 0xFF000000) | 0xFFFFFF, true);
+                }
+                at += width(font, piece);
+            }
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            Names.turnOff(e);
+            return false;
+        } finally {
+            drawingOwn = false;
+        }
+    }
+
+    private static List<Object> cutChat(TextRenderer font, String text, int room) {
+        String visible = Texts.strip(text);
+        List<Names.Match> matches = Names.inChat(visible);
+        if (matches.isEmpty()) {
+            return NOTHING;
+        }
+        // The game has already broken the message into lines for the real names. A design that makes the line too long
+        // is shown without its extra words, and if that is still too long the line stays as it was.
+        for (boolean words : new boolean[]{true, false}) {
+            List<Object> pieces = new ArrayList<>();
+            int done = 0;
+            int width = 0;
+            for (Names.Match match : matches) {
+                addPiece(pieces, text, done, match.start);
+                pieces.add(Names.forChat(words ? match.wearer : match.wearer.withoutWords()));
+                done = match.end();
+            }
+            addPiece(pieces, text, done, visible.length());
+            for (Object piece : pieces) {
+                width += width(font, piece);
+            }
+            if (width <= room) {
+                return pieces;
+            }
+        }
+        return NOTHING;
+    }
+
+    private static void addPiece(List<Object> pieces, String text, int from, int to) {
+        if (from < to) {
+            int start = Texts.rawIndex(text, from);
+            int end = Texts.rawIndex(text, to);
+            // Each piece is drawn on its own, so it starts with the colours that were in effect at that point.
+            pieces.add(Texts.activeCodes(text.substring(0, start)) + text.substring(start, end));
+        }
+    }
+
+    private static int width(TextRenderer font, Object piece) {
+        return piece instanceof String ? font.getStringWidth((String) piece) : ScreenGfx.measureGlyphs(font, letters(piece));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Glyph> letters(Object piece) {
+        return (List<Glyph>) piece;
     }
 
     /** The finished name behind a text, or null when the text is not ours. */

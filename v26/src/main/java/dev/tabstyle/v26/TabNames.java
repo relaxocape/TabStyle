@@ -53,40 +53,96 @@ public final class TabNames {
             return original;
         }
         try {
-            Minecraft mc = Minecraft.getInstance();
-            UUID self = mc.player != null ? mc.player.getUUID() : mc.getUser().getProfileId();
-            boolean mine = self.equals(info.getProfile().id());
-            return restyle(config, original, mine ? info.getProfile().name() : mc.getUser().getName(), mine,
-                    mine && info.getGameMode() == GameType.SPECTATOR);
+            Config.refresh();
+            UUID id = info.getProfile().id();
+            String name = info.getProfile().name();
+            if (isSelf(id)) {
+                return restyle(config, original, name, config.style(), true, info.getGameMode() == GameType.SPECTATOR);
+            }
+            NameStyle style = Names.of(id, name);
+            if (style != null) {
+                return restyle(config, original, name, style, false, info.getGameMode() == GameType.SPECTATOR);
+            }
+            Names.Wearer wearer = config.findInCustomLists ? Names.inCustomList(original.getString()) : null;
+            return wearer == null ? original : restyle(config, original, wearer.name, wearer.style, false, false);
         } catch (RuntimeException | LinkageError e) {
             turnOff(e);
             return original;
         }
     }
 
-    /** The same for the name above the own head. */
-    static Component restyleOwnTag(Component original, String username) {
+    private static boolean isSelf(UUID id) {
+        Minecraft mc = Minecraft.getInstance();
+        return (mc.player != null ? mc.player.getUUID() : mc.getUser().getProfileId()).equals(id);
+    }
+
+    /** The same for the name above a player's head. */
+    static Component restyleTag(Component original, UUID id, String username) {
         Config config = Config.get();
         if (!config.enabled || Names.failed()) {
             return original;
         }
         try {
-            return restyle(config, original, username, true, false);
+            Config.refresh();
+            boolean mine = isSelf(id);
+            NameStyle style = mine ? config.style() : Names.of(id, username);
+            return style == null ? original : restyle(config, original, username, style, mine, false);
         } catch (RuntimeException | LinkageError e) {
             turnOff(e);
             return original;
         }
+    }
+
+    /** A chat message with every known name in its design. Only what is shown changes, never the message itself. */
+    public static Component restyleChat(Component original) {
+        Config config = Config.get();
+        if (!config.enabled || !config.chat || original == null || Names.failed()) {
+            return original;
+        }
+        try {
+            Config.refresh();
+            String text = original.getString();
+            List<Names.Match> matches = Names.inChat(text);
+            if (matches.isEmpty()) {
+                return original;
+            }
+            List<Run> runs = flatten(original);
+            MutableComponent out = Component.empty();
+            int done = 0;
+            for (Names.Match match : matches) {
+                out.append(slice(runs, done, match.start));
+                // Clicking or hovering the name keeps doing what the server wanted it to do.
+                Style under = styleAt(runs, match.start);
+                for (Component part : Texts.toComponent(Names.forChat(match.wearer)).getSiblings()) {
+                    out.append(part.copy().withStyle(s -> s.withClickEvent(under.getClickEvent())
+                            .withHoverEvent(under.getHoverEvent()).withInsertion(under.getInsertion())));
+                }
+                done = match.end();
+            }
+            return out.append(slice(runs, done, text.length()));
+        } catch (RuntimeException | LinkageError e) {
+            turnOff(e);
+            return original;
+        }
+    }
+
+    private static Style styleAt(List<Run> runs, int index) {
+        int pos = 0;
+        for (Run run : runs) {
+            pos += run.text.length();
+            if (index < pos) {
+                return run.style;
+            }
+        }
+        return Style.EMPTY;
     }
 
     static void turnOff(Throwable reason) {
         Names.turnOff(reason);
     }
 
-    private static Component restyle(Config config, Component original, String username, boolean mine, boolean spectator) {
-        if (!mine && !config.findInCustomLists) {
-            return original;
-        }
-
+    private static Component restyle(Config config, Component original, String username, NameStyle design, boolean mine,
+                                     boolean spectator) {
         Component before = Component.empty();
         Component after = Component.empty();
         if (!mine || config.keepServerText) {
@@ -104,7 +160,7 @@ public final class TabNames {
             }
         }
 
-        NameStyle style = Names.effective(config);
+        NameStyle style = Names.effective(config, design);
         double time = Clock.now();
         List<Glyph> glyphs = Composer.compose(style, username, time, spectator);
         MutableComponent full = Component.empty().append(before).append(Texts.toComponent(glyphs)).append(after);
@@ -121,7 +177,10 @@ public final class TabNames {
             return false;
         }
         try {
-            draw(new ScreenGfx(graphics, font), plate, x, y, color, shadow);
+            NameBatch batch = NameBatch.of(graphics, font);
+            if (batch == null || !batch.finish(x, y, draw(batch, plate, x, y, color, shadow))) {
+                draw(new ScreenGfx(graphics, font), plate, x, y, color, shadow);
+            }
             return true;
         } catch (RuntimeException | LinkageError e) {
             turnOff(e);
@@ -129,7 +188,8 @@ public final class TabNames {
         }
     }
 
-    static void draw(ModernCanvas canvas, Names.Plate<Component> plate, int x, int y, int color, boolean shadow) {
+    /** Returns the width of everything. */
+    static int draw(ModernCanvas canvas, Names.Plate<Component> plate, int x, int y, int color, boolean shadow) {
         Font font = Minecraft.getInstance().font;
         int styledX = x;
         if (!plate.before.getString().isEmpty()) {
@@ -139,9 +199,12 @@ public final class TabNames {
         if (styledX != x) {
             canvas.text(ModernCanvas.Layer.TEXT, plate.before, x, y, color, shadow);
         }
+        int end = styledX + width - x;
         if (!plate.after.getString().isEmpty()) {
-            canvas.text(ModernCanvas.Layer.TEXT, plate.after, styledX + width, y, color, shadow);
+            canvas.text(ModernCanvas.Layer.TEXT, plate.after, x + end, y, color, shadow);
+            end += font.width(plate.after);
         }
+        return end;
     }
 
     /** The finished name behind a text object, or null when the text is not ours or plain drawing is the better choice. */

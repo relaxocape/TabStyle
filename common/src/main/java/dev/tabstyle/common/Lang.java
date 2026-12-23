@@ -18,7 +18,15 @@ import java.util.Map;
  */
 public final class Lang {
     private static final String FALLBACK = "en_us";
+    private static final Map<String, String> MAIN = new HashMap<>();
     private static final Map<String, Map<String, String>> FILES = new HashMap<>();
+
+    static {
+        MAIN.put("de", "de_de");
+        MAIN.put("fr", "fr_fr");
+        MAIN.put("es", "es_es");
+        MAIN.put("pl", "pl_pl");
+    }
 
     private Lang() {
     }
@@ -26,8 +34,10 @@ public final class Lang {
     public static String tr(String key, Object... args) {
         String language = TabStyle.platform() == null ? FALLBACK : TabStyle.platform().language().toLowerCase(Locale.ROOT);
         String text = file(language).get(key);
-        if (text == null && language.startsWith("de_")) {
-            text = file("de_de").get(key);
+        if (text == null) {
+            // Every kind of German, French, Spanish and so on falls back to the main one.
+            String family = language.length() > 2 ? language.substring(0, 2) : language;
+            text = MAIN.containsKey(family) ? file(MAIN.get(family)).get(key) : null;
         }
         if (text == null) {
             text = file(FALLBACK).get(key);

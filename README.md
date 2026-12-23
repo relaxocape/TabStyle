@@ -1,8 +1,8 @@
 # TabStyle
 
-A client-side Fabric mod that lets you design how your own name looks in the tab list and above your head. Pick a ready-made look or build your own in a live menu.
+A client-side Fabric mod that lets you design how your name looks in the tab list, above your head and in chat. Pick a ready-made look or build your own in a live menu.
 
-Only you see your design. Other players keep seeing what the server sends them.
+Without anything else, only you see your design. Turn on **online name tags** and other TabStyle players see it too, and you see theirs.
 
 ## Features
 
@@ -12,7 +12,26 @@ Only you see your design. Other players keep seeing what the server sends them.
 - **Background:** box, rounded box, glow or fade
 - **Effects:** Flow, Breathe, Shimmer, Twinkle, Glitch, Wave, Bounce, Shake and sparkles
 - Ready-made looks, your own saved looks, and short codes to share them
-- English and German
+- **Surprise me** with locks: keep your colors, for example, and shuffle the rest
+- **Friends:** paste a friend's code and see their name in their look
+- **Online name tags:** see the looks of other TabStyle players, and show them yours. One switch for both
+- **Servers:** a look of its own for a server, which switches on by itself when you join
+- **Accounts:** every Minecraft account keeps its own look
+- English, German, French, Spanish and Polish
+
+## Online name tags
+
+They are off until you turn them on. The menu asks once, and the switch is on the Friends page.
+
+While they are on, TabStyle sends this to its online service:
+
+- your account ID and your look, including the shown name and your own words
+- the account IDs of the players in your tab list, to ask for their looks. These are not stored
+- a proof that the account is yours: Mojang's certificate of your public chat key, and a signature. Your login is only ever sent to Mojang
+
+Looks you made for a single server are not sent. When you turn the switch off, your look is deleted from the service.
+
+Names and words are not filtered. Looks refresh every five minutes at most, and when a player joins. If the service cannot be reached, everything else keeps working.
 
 ## Supported versions
 
@@ -43,13 +62,23 @@ To build one version part, or to start the real game and click through the menu 
     ./gradlew -p v26 build
     ./gradlew -p v26 runClientGameTest
 
-The automatic game test exists for `v1_21` and `v26`.
+The automatic game test exists for `v1_21` and `v26`. It can also try the online part, see `service/test/local.js`.
+
+The online service has its own tests and is put online with:
+
+    cd service
+    npm install
+    npm test
+    npm run deploy
+
+`npm run deploy` needs a sign-in to the Cloudflare account that owns it. https://tabstyle.relaxocape.workers.dev/v1/status shows whether the service is fine.
 
 ## Project layout
 
 - `common`: colors, effects, saving, share codes and the menu, shared by every version
 - `v1_8`, `v1_21`, `v26`: the code that connects TabStyle to each Minecraft version
 - `v1_8/ornithe`: name mappings used to make the Ornithe copy of the 1.8.9 part
+- `service`: the online service, a Cloudflare Worker with a D1 database
 - `version.txt`: the mod version
 
 ## Support

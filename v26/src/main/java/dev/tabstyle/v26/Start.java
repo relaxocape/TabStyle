@@ -1,8 +1,10 @@
 package dev.tabstyle.v26;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.tabstyle.common.Config;
 import dev.tabstyle.common.Entry;
 import dev.tabstyle.common.Log;
+import dev.tabstyle.common.Online;
 import dev.tabstyle.common.TabStyle;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -36,6 +38,8 @@ public final class Start implements Entry {
                 })));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            Config.refresh();
+            Online.tick();
             while (open.consumeClick()) {
                 openRequested = true;
             }

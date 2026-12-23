@@ -22,6 +22,7 @@ import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -50,6 +51,77 @@ final class Controls {
             if (from < x + w) {
                 g.fill(from, y + 7, x + w, y + 8, Draw.EDGE);
             }
+        }
+    }
+
+    /** The title bar of a part that opens and closes. Closed, it says in a few words what is set inside. */
+    static final class Section extends Control {
+        static final int H = 21;
+        private final String title;
+        private final String summary;
+        private final Supplier<List<Integer>> colors;
+        private final boolean open;
+        private final Runnable toggle;
+
+        /** Colours may be null. They are shown as a small bar next to the summary. */
+        Section(Studio host, String title, String summary, Supplier<List<Integer>> colors, boolean open, Runnable toggle) {
+            super(host);
+            this.title = title;
+            this.summary = summary;
+            this.colors = colors;
+            this.open = open;
+            this.toggle = toggle;
+        }
+
+        boolean isOpen() {
+            return open;
+        }
+
+        @Override
+        int layout(int width) {
+            return H;
+        }
+
+        @Override
+        void draw(Gfx g, int mx, int my) {
+            boolean hover = over(mx, my);
+            Draw.box(g, x, y, w, H, open || hover ? Draw.CONTROL : Draw.CARD);
+            if (open) {
+                g.fill(x, y + 4, x + 2, y + H - 4, host.accent());
+            }
+            // A small triangle, pointing down when open.
+            for (int i = 0; i < 4; i++) {
+                if (open) {
+                    g.fill(x + 8 + i, y + 9 + i, x + 15 - i, y + 10 + i, Draw.TEXT);
+                } else {
+                    g.fill(x + 9 + i, y + 7 + i, x + 10 + i, y + 14 - i, Draw.MUTED);
+                }
+            }
+            Draw.text(g, host.font(), title, x + 21, y + 7, Draw.TEXT);
+            if (!open) {
+                int from = x + 21 + host.font().width(title) + 12;
+                int bar = colors == null ? 0 : 40;
+                String text = Draw.fit(host.font(), summary, Math.max(0, x + w - 8 - bar - from));
+                int tx = x + w - 8 - bar - host.font().width(text);
+                Draw.text(g, host.font(), text, tx, y + 7, Draw.MUTED);
+                if (colors != null) {
+                    int bx = x + w - 8 - 34;
+                    List<Integer> shown = colors.get();
+                    for (int px = 0; px < 34; px += 2) {
+                        g.fill(bx + px, y + 6, bx + px + 2, y + H - 6, 0xFF000000 | Colors.sample(shown, px / 32.0));
+                    }
+                }
+            }
+            if (hover) {
+                g.pointer();
+            }
+        }
+
+        @Override
+        boolean click(int mx, int my, int button) {
+            Sounds.click();
+            toggle.run();
+            return true;
         }
     }
 
@@ -135,17 +207,23 @@ final class Controls {
         private final String label;
         private final List<T> options;
         private final Function<T, String> name;
-        private final Supplier<T> get;
-        private final Consumer<T> set;
+        private final Predicate<T> on;
+        private final Consumer<T> pick;
         private int[][] cells = new int[0][];
 
+        /** One choice out of several. */
         Chips(Studio host, String label, List<T> options, Function<T, String> name, Supplier<T> get, Consumer<T> set) {
+            this(host, label, options, name, v -> v.equals(get.get()), set);
+        }
+
+        /** Any number of choices, each switched on and off by itself. */
+        Chips(Studio host, String label, List<T> options, Function<T, String> name, Predicate<T> on, Consumer<T> pick) {
             super(host);
             this.label = label;
             this.options = options;
             this.name = name;
-            this.get = get;
-            this.set = set;
+            this.on = on;
+            this.pick = pick;
         }
 
         @Override
@@ -172,10 +250,9 @@ final class Controls {
         @Override
         void draw(Gfx g, int mx, int my) {
             Draw.text(g, host.font(), label, x, y + (w >= 280 ? 3 : 2), host.labelColor());
-            T current = get.get();
             for (int i = 0; i < cells.length; i++) {
                 int[] c = cells[i];
-                boolean on = options.get(i).equals(current);
+                boolean on = this.on.test(options.get(i));
                 boolean hover = inside(mx, my, x + c[0], y + c[1], c[2], 14);
                 int fill = on ? host.accent() : hover ? Draw.HOVER : Draw.CONTROL;
                 Draw.box(g, x + c[0], y + c[1], c[2], 14, fill);
@@ -192,7 +269,7 @@ final class Controls {
                 int[] c = cells[i];
                 if (inside(mx, my, x + c[0], y + c[1], c[2], 14)) {
                     Sounds.click();
-                    set.accept(options.get(i));
+                    pick.accept(options.get(i));
                     host.changed();
                     host.rebuild();
                     return true;
@@ -547,8 +624,7 @@ final class Controls {
 
     /** Grid of characters that are appended to the text field used last. */
     static final class Symbols extends Control {
-        private static final String[] ALL = {"★", "☆", "✦", "✧", "❤", "♡", "♦", "♣", "♠", "♪", "♫", "☀", "☾", "☁", "❄", "⚡",
-                "☠", "⚔", "⛏", "✎", "✔", "✘", "♛", "♚", "☯", "⚓", "✿", "❀", "∞", "•", "»", "«", "→", "←", "▶", "◆", "■", "●", "│", "~"};
+        private static final String[] ALL = dev.tabstyle.core.Symbols.ALL;
         private final Consumer<String> insert;
         private int columns = 1;
 
@@ -646,12 +722,15 @@ final class Controls {
     /** Tiles that show the player's own name in each look. */
     static final class Looks extends Control {
         static final class Item {
+            /** Whose name the tile shows. */
+            final String who;
             final String name;
             final NameStyle style;
             final Runnable apply;
             final Runnable delete;
 
-            Item(String name, NameStyle style, Runnable apply, Runnable delete) {
+            Item(String who, String name, NameStyle style, Runnable apply, Runnable delete) {
+                this.who = who;
                 this.name = name;
                 this.style = style;
                 this.apply = apply;
@@ -697,7 +776,7 @@ final class Controls {
                 }
                 NameStyle shown = Names.effective(Config.get(), item.style);
                 double time = Clock.now();
-                List<Glyph> glyphs = Composer.compose(shown, host.username(), time, false);
+                List<Glyph> glyphs = Composer.compose(shown, item.who, time, false);
                 int width = font.width(glyphs);
                 float scale = Math.min(1f, (tw - 12) / (float) Math.max(1, width));
                 g.push();

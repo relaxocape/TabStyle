@@ -34,7 +34,7 @@ final class ScreenGfx implements Gfx {
 
     @Override
     public void fillGradient(int x0, int y0, int x1, int y1, int top, int bottom) {
-        Quads.gradient(x0, y0, x1, y1, top, bottom);
+        Quads.gradient(x0, y0, x1, y1, 0, top, bottom);
     }
 
     @Override
@@ -46,6 +46,7 @@ final class ScreenGfx implements Gfx {
 
     @Override
     public void glyphs(List<Glyph> glyphs, float x, float y, int argb, boolean shadow) {
+        Quads.flush();
         drawGlyphs(font, glyphs, x, y, argb, shadow);
     }
 

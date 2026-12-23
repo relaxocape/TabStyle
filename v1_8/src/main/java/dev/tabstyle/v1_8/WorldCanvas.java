@@ -42,6 +42,7 @@ final class WorldCanvas implements Canvas {
 
     @Override
     public void text(Layer layer, List<Glyph> glyphs, float x, float y, int argb, boolean shadow) {
+        Quads.flush(); // before the matrix changes
         boolean moved = move(layer);
         ScreenGfx.drawGlyphs(font, glyphs, x, y, argb, shadow);
         restore(moved);
@@ -49,29 +50,28 @@ final class WorldCanvas implements Canvas {
 
     @Override
     public void fill(Layer layer, int x0, int y0, int x1, int y1, int argb) {
-        boolean moved = move(layer);
-        Quads.fill(x0, y0, x1, y1, argb);
-        restore(moved);
+        Quads.gradient(x0, y0, x1, y1, depth(layer), argb, argb);
     }
 
     @Override
     public void fillGradient(Layer layer, int x0, int y0, int x1, int y1, int top, int bottom) {
-        boolean moved = move(layer);
-        Quads.gradient(x0, y0, x1, y1, top, bottom);
-        restore(moved);
+        Quads.gradient(x0, y0, x1, y1, depth(layer), top, bottom);
     }
 
     /** In text pixels: 1/40 of a block each, so a step is far too small to see but plenty for the depth test. */
     private static final float STEP = 0.05f;
 
     /** Here the camera looks along +z, so layers before the letters move to +z and later ones to -z. */
+    private static float depth(Layer layer) {
+        return (Layer.TEXT.ordinal() - layer.ordinal()) * STEP;
+    }
+
     private static boolean move(Layer layer) {
-        int steps = Layer.TEXT.ordinal() - layer.ordinal();
-        if (steps == 0) {
+        if (layer == Layer.TEXT) {
             return false;
         }
         GlStateManager.pushMatrix();
-        GlStateManager.translate(0f, 0f, steps * STEP);
+        GlStateManager.translate(0f, 0f, depth(layer));
         return true;
     }
 

@@ -3,7 +3,7 @@
 	"id": "tabstyle",
 	"version": "${version}",
 	"name": "TabStyle",
-	"description": "Design your own name in the tab list: colors, gradients, backgrounds, prefixes and effects, with a live menu. One jar for Minecraft 1.8.9 (Legacy Fabric), 1.21.11 and 26.3 or newer.",
+	"description": "Design how your name looks in the tab list, above your head and in chat, and see the looks of friends and other TabStyle players. One jar for Minecraft 1.8.9 (Legacy Fabric and OneClient), 1.21.11 and 26.3 or newer.",
 	"authors": ["relaxocape"],
 	"license": "MIT",
 	"icon": "assets/tabstyle/icon.png",
